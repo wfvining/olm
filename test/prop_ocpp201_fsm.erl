@@ -126,7 +126,6 @@ pending(disconnected, StationState, Data) ->
 
 accepted(connected, StationState, Data) ->
     connect_disconnect_power(?FUNCTION_NAME, connected, StationState);
-
 accepted(disconnected, StationState, Data) ->
     connect_disconnect_power(?FUNCTION_NAME, disconnected, StationState).
 
