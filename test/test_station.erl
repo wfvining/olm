@@ -13,8 +13,8 @@
     {foreach, fun() -> setup_connected_station(StationID, InState) end,
         fun teardown_connected_station/1, Tests}
 ).
--define(mockStationManager(Tests),
-    {setup, fun setup_station_manager_mock/0, fun teardown_station_manager_mock/1, Tests}
+-define(mockHandler(Tests),
+    {setup, fun setup_handler_mock/0, fun teardown_handler_mock/1, Tests}
 ).
 
 setup_station(StationID) ->
@@ -26,16 +26,17 @@ setup_deps() ->
 teardown_deps(_) ->
     application:stop(gproc).
 
-setup_station_manager_mock() ->
-    ok = meck:new(ocpp_station_manager),
+setup_handler_mock() ->
+    ok = meck:new(ocpp_handler, [no_link]),
     meck:expect(
-        ocpp_station_manager,
+        ocpp_handler,
         connect,
         fun(_, Versions) -> {ok, lists:max(Versions)} end
-    ).
+    ),
+    meck:expect(ocpp_handler, rpccall, fun(_, _, _) -> ok end).
 
-teardown_station_manager_mock(_) ->
-    meck:unload(ocpp_station_manager).
+teardown_handler_mock(_) ->
+    meck:unload(ocpp_handler).
 
 setup_station(StationID, Options) ->
     {ok, _Pid} = ocpp_station:start_link(StationID),
@@ -86,7 +87,7 @@ establish_state(StationID, State, NewState) ->
 %% [x]
 connect_test_() ->
     {setup, fun setup_deps/0, fun teardown_deps/1,
-        ?mockStationManager(
+        ?mockHandler(
             ?withStation(
                 <<"foo">>,
                 [
@@ -102,7 +103,7 @@ connect_test_() ->
 down_test_() ->
     %% TODO these tests should succeed no matter what state the station is in.
     {setup, fun setup_deps/0, fun teardown_deps/1,
-        ?mockStationManager([
+        ?mockHandler([
             ?withConnectedStation(
                 list_to_binary(atom_to_list(?FUNCTION_NAME) ++ atom_to_list(State)),
                 State,
@@ -127,7 +128,7 @@ down_test_() ->
 %% [x]
 connect_rejected_test_() ->
     {setup, fun setup_deps/0, fun teardown_deps/1,
-        ?mockStationManager(
+        ?mockHandler(
             ?withStation(
                 <<"connection_rejected_test">>,
                 [
@@ -140,29 +141,29 @@ connect_rejected_test_() ->
 %% [x]
 connection_handler_error(StationID) ->
     {"connection fails when handler returns {error, _}", fun() ->
-        meck:expect(ocpp_station_manager, connect, fun
+        meck:expect(ocpp_handler, connect, fun
             (_, ['1.6']) -> {error, because};
             (_, ['2.0.1']) -> {ok, '2.0.1'}
         end),
         ?assertEqual({error, because}, ocpp_station:connect(StationID, ['1.6'])),
         ?assertEqual({ok, '2.0.1'}, ocpp_station:connect(StationID, ['2.0.1'])),
-        ?assert(meck:validate(ocpp_station_manager))
+        ?assert(meck:validate(ocpp_handler))
     end}.
 
 %% [x]
 connection_rejected(StationID) ->
     {"connection fails when rejected by handler", fun() ->
-        %% ocpp_station_manager mock is created in setup. We just
+        %% ocpp_handler mock is created in setup. We just
         %% need to replace the connect expectation so it closes
         %% the connection.
-        meck:expect(ocpp_station_manager, connect, fun
+        meck:expect(ocpp_handler, connect, fun
             (_, ['2.1']) -> close;
             (_, ['1.6']) -> {ok, '1.6'}
         end),
         ?assertEqual(close, ocpp_station:connect(StationID, ['2.1'])),
         ?assertEqual({ok, '1.6'}, ocpp_station:connect(StationID, ['1.6'])),
         ?assertEqual({error, already_connected}, ocpp_station:connect(StationID, ['1.6'])),
-        ?assert(meck:validate(ocpp_station_manager))
+        ?assert(meck:validate(ocpp_handler))
     end}.
 
 %% [x]
@@ -239,7 +240,7 @@ reconnect_killed({StationID, Pid}) ->
 rpc_from_wrong_process_test_() ->
     %% TODO expand this to all other states
     {setup, fun setup_deps/0, fun teardown_deps/1,
-        ?mockStationManager(
+        ?mockHandler(
             ?withConnectedStation(
                 atom_to_binary(?FUNCTION_NAME),
                 connected,
@@ -488,7 +489,7 @@ end).
 %% messages.
 provision_station_client_test_() ->
     {setup, fun setup_deps/0, fun teardown_deps/1,
-        ?mockStationManager(
+        ?mockHandler(
             ?stationTestSequence(
                 ?testStationID,
                 [
@@ -635,7 +636,7 @@ provision_station_client_test_() ->
 
 provisioning_test_() ->
     {setup, fun setup_deps/0, fun teardown_deps/1,
-        ?mockStationManager(
+        ?mockHandler(
             ?withStationX([
                 rpc_before_connect(),
                 client_boot_retry()
@@ -645,7 +646,7 @@ provisioning_test_() ->
 boot_pending_disallowed_test_() ->
     {"messages that are disallow while in boot pending state",
         {setup, fun setup_deps/0, fun teardown_deps/1,
-            ?mockStationManager(
+            ?mockHandler(
                 ?withStationX([
                     %% Test all messages that are initiated by the station and some messages
                     %% that should not be (i.e. are normally initiated by the CSMS)
@@ -1117,7 +1118,7 @@ boot_pending_disallowed_test_() ->
 boot_pending_trigger_message_test_() ->
     {"the CSMS may solicit messages using a TriggerMessageRequest from the boot_pending state",
         {setup, fun setup_deps/0, fun teardown_deps/1,
-            ?mockStationManager(
+            ?mockHandler(
                 {inorder,
                     ?withStationX(
                         [
@@ -1206,7 +1207,7 @@ boot_pending_trigger_message_test_() ->
 pending_triggered_rejected_test_() ->
     StationID = atom_to_binary(?FUNCTION_NAME),
     {setup, fun setup_deps/0, fun teardown_deps/1,
-        ?mockStationManager(
+        ?mockHandler(
             ?withStation(
                 StationID,
                 [pending_triggered_rejected(StationID)]
@@ -1256,7 +1257,7 @@ pending_triggered_rejected(StationID) ->
 pending_triggered_duplicate_test_() ->
     StationID = atom_to_binary(?FUNCTION_NAME),
     {setup, fun setup_deps/0, fun teardown_deps/1,
-        ?mockStationManager(
+        ?mockHandler(
             ?withStation(
                 StationID,
                 [pending_triggered_duplicate(StationID)]
@@ -1320,7 +1321,7 @@ pending_triggered_duplicate(StationID) ->
 pending_untriggered_boot_notification_test_() ->
     {"station in pending state sends a BootNotificationRequest without being triggered",
         {setup, fun setup_deps/0, fun teardown_deps/1,
-            ?mockStationManager(
+            ?mockHandler(
                 ?withStationX([untriggered_boot_normal(), untriggered_boot_racing()])
             )}}.
 
@@ -1642,7 +1643,7 @@ rpc_before_connect(StationID) ->
 
 boot_rejected_test_() ->
     {setup, fun setup_deps/0, fun teardown_deps/1,
-        ?mockStationManager(
+        ?mockHandler(
             ?withStationX(
                 [call_rejected_station()]
             )
@@ -1704,7 +1705,7 @@ call_rejected_station() ->
 
 %% unexpected_rpc_test_() ->
 %%     {setup, fun setup_deps/0, fun teardown_deps/1,
-%%         ?mockStationManager(
+%%         ?mockHandler(
 %%             ?withStationX(
 %%                 [
 %%                     unexpected_callresult(Version, State)
@@ -1718,7 +1719,7 @@ call_rejected_station() ->
 
 %% bad_callresult_payload_test_() ->
 %%     {setup, fun setup_deps/0, fun teardown_deps/1,
-%%         ?mockStationManager(
+%%         ?mockHandler(
 %%             ?withStationX(
 %%                 [wrong_callresult_payload(State) || State <- [pending, accepted, reconnecting]]
 %%             )

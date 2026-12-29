@@ -64,7 +64,7 @@ end).
 -define(STALE_TIMEOUT, 2000).
 
 stale_timeout_test_() ->
-    {setup, fun mock_station_manager/0, fun teardown_station_manager/1, [
+    {setup, fun mock_ocpp_handler/0, fun teardown_ocpp_handler/1, [
         {"call timers are canceled if the station process is stopped",
             {timeout, (?STALE_TIMEOUT div 1000) + 5, fun() ->
                 {StationID, Conn, _SPid, Client} = prepare_station([
@@ -142,8 +142,8 @@ prepare_station(Opts) ->
     {StationID, Conn, SPid, Client}.
 
 connect_test_() ->
-    {"check basic connect functionality", setup, fun mock_station_manager/0,
-        fun teardown_station_manager/1,
+    {"check basic connect functionality", setup, fun mock_ocpp_handler/0,
+        fun teardown_ocpp_handler/1,
         ?withStation(
             [
                 fun connect_invalid_station/1,
@@ -154,8 +154,8 @@ connect_test_() ->
         )}.
 
 reconnect_test_() ->
-    {"test reconnect after client process disconnects", setup, fun mock_station_manager/0,
-        fun teardown_station_manager/1,
+    {"test reconnect after client process disconnects", setup, fun mock_ocpp_handler/0,
+        fun teardown_ocpp_handler/1,
         ?withStation(
             ?withClient(
                 lists:concat([
@@ -169,14 +169,14 @@ reconnect_test_() ->
 connect_rejected_test_() ->
     {setup,
         fun() ->
-            meck:new(ocpp_station_manager),
-            meck:expect(ocpp_station_manager, connect, fun
+            meck:new(ocpp_handler),
+            meck:expect(ocpp_handler, connect, fun
                 (_, ['1.6']) -> {ok, '1.6'};
                 (_, ['2.1']) -> close;
                 (_, ['2.0.1']) -> {error, because}
             end)
         end,
-        fun(_) -> meck:unload() end,
+        fun(_) -> meck:unload(ocpp_handler) end,
         ?withStation(
             [
                 fun(StationID) ->
@@ -191,7 +191,7 @@ connect_rejected_test_() ->
                         ?assertEqual(
                             {error, already_connected}, ocpp_test_client:connect(Client, ['2.1'])
                         ),
-                        ?assert(meck:validate(ocpp_station_manager)),
+                        ?assert(meck:validate(ocpp_handler)),
                         ocpp_test_client:stop(Client)
                     end}
                 end,
@@ -200,14 +200,14 @@ connect_rejected_test_() ->
                         ?assertEqual({error, because}, ocpp_station:connect(StationID, ['2.0.1'])),
                         ?assertEqual(close, ocpp_station:connect(StationID, ['2.1'])),
                         ?assertEqual({ok, '1.6'}, ocpp_station:connect(StationID, ['1.6'])),
-                        ?assert(meck:validate(ocpp_station_manager))
+                        ?assert(meck:validate(ocpp_handler))
                     end}
                 end
             ]
         )}.
 
 rpc_call_from_wrong_process_test_() ->
-    {setup, fun mock_station_manager/0, fun teardown_station_manager/1,
+    {setup, fun mock_ocpp_handler/0, fun teardown_ocpp_handler/1,
         ?withStation(
             ?withClient(
                 [
@@ -259,7 +259,7 @@ rpc_call_from_wrong_process_test_() ->
         )}.
 
 provision_station_test_() ->
-    {setup, fun mock_station_manager/0, fun teardown_station_manager/1, fun(_) ->
+    {setup, fun mock_ocpp_handler/0, fun teardown_ocpp_handler/1, fun(_) ->
         [
             [
                 ?withStation(
@@ -373,7 +373,7 @@ provision_station_test_() ->
 %% TODO boot_pending_trigger_message_test_()
 %% TODO boot_pending_triggered_duplicate_test_() untriggered_normal, untriggered_racing, triggered
 boot_pending_trigger_message_test_() ->
-    {setup, fun mock_station_manager/0, fun teardown_station_manager/1, [
+    {setup, fun mock_ocpp_handler/0, fun teardown_ocpp_handler/1, [
         boot_pending_untriggered(),
         boot_pending_triggered_racing(),
         boot_pending_triggered_rejected(),
@@ -865,7 +865,7 @@ boot_pending_multiple_triggers_allowed() ->
 %% TODO bad_callresult_message_id_test_()
 
 csms_reply_twice_test_() ->
-    {setup, fun mock_station_manager/0, fun teardown_station_manager/1, [
+    {setup, fun mock_ocpp_handler/0, fun teardown_ocpp_handler/1, [
         reply_twice(pending),
         reply_twice(accepted),
         [reply_twice_booting(Status) || Status <- ['Accepted', 'Pending', 'Rejected']]
@@ -1245,17 +1245,18 @@ teardown_station(StationID) ->
 
 %%% useful mocks
 -doc """
-Create a mock of the ocpp_station_manager module. Specifically, the
-ocpp_station_manager:connect/2 function is patched to enable
+Create a mock of the ocpp_handler module. Specifically, the
+ocpp_handler:connect/2 function is patched to enable
 connections. The patch always accepts the connection at the highest
 OCPP version proferred.
 """.
-mock_station_manager() ->
-    ok = meck:new(ocpp_station_manager),
-    meck:expect(ocpp_station_manager, connect, fun(_, Versions) -> {ok, lists:max(Versions)} end).
+mock_ocpp_handler() ->
+    ok = meck:new(ocpp_handler),
+    meck:expect(ocpp_handler, connect, fun(_, Versions) -> {ok, lists:max(Versions)} end),
+    meck:expect(ocpp_handler, rpccall, fun(_, _, _) -> ok end).
 
-teardown_station_manager(_) ->
-    meck:unload(ocpp_station_manager).
+teardown_ocpp_handler(_) ->
+    meck:unload(ocpp_handler).
 
 -doc """
 Spawn and link to and OCPP client process for `StationID`. Returns the

@@ -2,7 +2,7 @@
 
 -behaviour(supervisor).
 
--export([start_link/0, add_station/1]).
+-export([start_link/0, add_station/3]).
 -export([init/1]).
 
 -define(SERVER, ?MODULE).
@@ -10,8 +10,10 @@
 start_link() ->
     supervisor:start_link({local, ?SERVER}, ?MODULE, []).
 
-add_station(StationID) ->
-    supervisor:start_child(?SERVER, [StationID]).
+-spec add_station(StationID :: binary(), HandlerMod :: module(), HandlerInitArg :: term()) ->
+    supervisor:startchild_ret().
+add_station(StationID, HandlerMod, HandlerInitArg) ->
+    supervisor:start_child(?SERVER, [StationID, HandlerMod, HandlerInitArg]).
 
 init([]) ->
     SupFlags = #{

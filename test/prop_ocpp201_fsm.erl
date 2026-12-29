@@ -42,8 +42,9 @@ prop_test() ->
         fun() ->
             {ok, Apps} = application:ensure_all_started(gproc),
             ok = meck:new(ocpp_station_manager),
+            ok = meck:new(ocpp_handler, [no_link]),
             meck:expect(
-                ocpp_station_manager,
+                ocpp_handler,
                 connect,
                 fun(_, Versions) ->
                     case lists:member('2.0.1', Versions) of
@@ -52,10 +53,11 @@ prop_test() ->
                     end
                 end
             ),
+            meck:expect(ocpp_handler, rpccall, fun(_, _, _) -> ok end),
             ok = meck:new(ocpp_timer, [merge_expects]),
             ok = meck:expect(ocpp_timer, cancel, fun(_) -> ok end),
             fun() ->
-                meck:unload(ocpp_station_manager),
+                meck:unload(ocpp_handler),
                 meck:unload(ocpp_timer),
                 lists:foreach(fun application:stop/1, Apps)
             end
