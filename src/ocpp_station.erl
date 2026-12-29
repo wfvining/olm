@@ -700,7 +700,7 @@ reconnecting(info, {'DOWN', Ref, process, Pid, Reason}, #state{connection = {_, 
 
 do_connect(Pid, From, Versions, State, SuccessState) ->
     case ocpp_handler:connect(State#state.stationid, Versions) of
-        {ok, Version} ->
+        {accepted, Version} ->
             logger:info(
                 "Connection to station ~p accepted at version ~p (ConnectionPid = ~p)",
                 [State#state.stationid, Version, Pid]
@@ -709,7 +709,7 @@ do_connect(Pid, From, Versions, State, SuccessState) ->
             {next_state, SuccessState, State#state{connection = {Version, Pid, Ref}}, [
                 {reply, From, {ok, Version}}
             ]};
-        close ->
+        rejected ->
             logger:info(
                 "Connection to station ~p rejected (ConnectionPid = ~p)",
                 [State#state.stationid, Pid]

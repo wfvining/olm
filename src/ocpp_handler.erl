@@ -2,12 +2,6 @@
 -moduledoc """
 Gerneric code for an ocpp message/event handler.
 """.
-%% This is an alternative to the gen_event-based implementation that
-%% is intended to be simpler. I am abandoning the multiple handler
-%% approach in favor of a single server. If users want multiple
-%% handlers can add their own event manager.
-
--export([start_link/3]).
 
 -define(registry(Name), {via, gproc, ?name(Name)}).
 -define(name(Name), {n, l, {ocpp_station, Name, handler}}).
@@ -26,9 +20,10 @@ Gerneric code for an ocpp message/event handler.
 
 -callback init(StationID :: binary(), InitArg :: term()) -> {ok, term()} | {error, term()}.
 -callback connect(Versions :: [ocpp:version()], State :: term()) ->
-    {accept, ocpp:version(), NewState :: term()} | {reject, NewState}
+    {accepted, ocpp:version(), NewState :: term()} | {rejected, NewState} | {error, Reason}
 when
-    NewState :: term().
+    NewState :: term(),
+    Reason :: term().
 
 -doc """
 Callback responsible for processing the message.
@@ -69,8 +64,23 @@ start_link(StationID, HandlerModule, HandlerInitArg) ->
         ?registry(StationID), ?MODULE, {StationID, HandlerModule, HandlerInitArg}, []
     ).
 
+-doc """
+Attempt to establish a connection from the charging station.
+
+The list of OCPP `Versions` offered by the station is passed to the
+handler's callback module for protocol negotiation. If the connection
+is accepted the function returns `{accepted, AcceptedVersion}` where
+`AcceptedVerion` is a member of `Versions`. If the connection is not
+accepted, `rejected` is returned. If an internal error prevents
+success (e.g. the callback module raised an excpetion) the return
+value is `{error, Reason}`.
+
+If the call succeeds, the handler process monitors the caller. The
+handler interprets an exit of the caller as a disconnect and returns
+to the disconnected state.
+""".
 -spec connect(StationID :: binary(), Versions :: [Version]) ->
-    {ok, Version} | {errpr, not_supported}
+    {accepted, Version} | rejected | {error, Reason :: term()}
 when
     Version :: ocpp:version().
 connect(StationID, Versions) ->
@@ -100,12 +110,14 @@ init({StationID, HandlerModule, InitArg}) ->
             {error, Reason}
     end.
 
-handle_call({connect, Versions}, _From, St = #state{mod = Mod, state = State}) ->
+handle_call({connect, StationPid, Versions}, _From, St = #state{mod = Mod, state = State}) ->
     case Mod:connect(Versions, State) of
-        {accept, Version, NewState} ->
-            {reply, {accept, Version}, St#state{state = NewState}};
-        {reject, NewState} ->
-            {reply, reject, St#state{state = NewState}}
+        {accepted, Version, NewState} ->
+            {reply, {accepted, Version}, St#state{state = NewState}};
+        {rejected, NewState} ->
+            {reply, rejected, St#state{state = NewState}};
+        {error, Reason, NewState} ->
+            {reply, {error, Reason}, St#state{state = NewState}}
     end.
 
 handle_cast(Request, State) ->
