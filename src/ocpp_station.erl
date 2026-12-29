@@ -187,9 +187,8 @@ connected(
             Payload = ocpp_rpc:payload(RPCCall),
             case ocpp_message:type(Payload) of
                 ~"BootNotificationRequest" ->
-                    ocpp_handler:rpc_call(
+                    ocpp_handler:rpccall(
                         State#state.stationid,
-                        ocpp_message:type(Payload),
                         ocpp_rpc:id(RPCCall),
                         Payload
                     ),
@@ -255,10 +254,9 @@ provisioning({call, From}, {rpc, Pid, RPCBinary}, State = #state{rpc_call = Pend
                             ocpp_rpc:payload(PendingCall)
                         ]
                     ),
-                    ocpp_handler:rpc_call(
+                    ocpp_handler:rpccall(
                         State#state.stationid,
                         ocpp_rpc:id(RPCCall),
-                        ocpp_message:type(Payload),
                         Payload
                     ),
                     {next_state, provisioning, State#state{rpc_call = RPCCall}, [
@@ -701,7 +699,7 @@ reconnecting(info, {'DOWN', Ref, process, Pid, Reason}, #state{connection = {_, 
     {next_state, offline, State#state{connection = undefined}}.
 
 do_connect(Pid, From, Versions, State, SuccessState) ->
-    case ocpp_station_manager:connect(State#state.stationid, Versions) of
+    case ocpp_handler:connect(State#state.stationid, Versions) of
         {ok, Version} ->
             logger:info(
                 "Connection to station ~p accepted at version ~p (ConnectionPid = ~p)",
@@ -812,8 +810,8 @@ handle_call_pending(RPC, From, #state{connection = {Version, _, _}} = State) ->
     case ocpp_message:action(Message) of
         <<"BootNotification">> ->
             Payload = ocpp_rpc:payload(RPC),
-            ocpp_handler:rpc_call(
-                State#state.stationid, ocpp_message:type(Payload), ocpp_rpc:id(RPC), Payload
+            ocpp_handler:rpccall(
+                State#state.stationid, ocpp_rpc:id(RPC), Payload
             ),
             NewState = cancel_pending_call(State),
             NewState1 = clear_trigger(~"BootNotification", Message, NewState),
@@ -852,8 +850,8 @@ handle_call_pending(RPC, From, #state{connection = {Version, _, _}} = State) ->
 
 handle_call(RPC, From, State) ->
     Message = ocpp_rpc:payload(RPC),
-    ocpp_handler:rpc_call(
-        State#state.stationid, ocpp_message:type(Message), ocpp_rpc:id(RPC), Message
+    ocpp_handler:rpccall(
+        State#state.stationid, ocpp_rpc:id(RPC), Message
     ),
     {keep_state,
         clear_trigger(ocpp_message:action(Message), Message, State#state{

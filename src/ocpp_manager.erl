@@ -19,8 +19,8 @@ add_station(StationID) ->
 init([]) ->
     {ok, #state{}}.
 
-handle_call({add_station, StationID}, _From, State) ->
-    Result = ocpp_station_supsup:add_station(StationID),
+handle_call({add_station, StationID, HandlerMod, HandlerInitArg}, _From, State) ->
+    Result = ocpp_station_supsup:add_station(StationID, HandlerMod, HandlerInitArg),
     {reply, Result, State};
 handle_call(_, _, State) ->
     %% TODO
