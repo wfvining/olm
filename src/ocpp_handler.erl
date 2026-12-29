@@ -26,7 +26,7 @@ Gerneric code for an ocpp message/event handler.
 
 -callback init(StationID :: binary(), InitArg :: term()) -> {ok, term()} | {error, term()}.
 -callback connect(Versions :: [ocpp:version()], State :: term()) ->
-    {ok, ocpp:version(), NewState :: term()} | {error, not_supported, NewState}
+    {accept, ocpp:version(), NewState :: term()} | {reject, NewState}
 when
     NewState :: term().
 
@@ -102,10 +102,10 @@ init({StationID, HandlerModule, InitArg}) ->
 
 handle_call({connect, Versions}, _From, St = #state{mod = Mod, state = State}) ->
     case Mod:connect(Versions, State) of
-        {ok, Version, NewState} ->
-            {reply, {ok, Version}, St#state{state = NewState}};
-        {error, not_supported, NewState} ->
-            {reply, {error, not_supported}, St#state{state = NewState}}
+        {accept, Version, NewState} ->
+            {reply, {accept, Version}, St#state{state = NewState}};
+        {reject, NewState} ->
+            {reply, reject, St#state{state = NewState}}
     end.
 
 handle_cast(Request, State) ->

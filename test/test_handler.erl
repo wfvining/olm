@@ -65,7 +65,6 @@ connect_success() ->
         fun(StationID) ->
             HandlerMod = binary_to_atom(<<StationID/binary, "_handler">>),
             meck:new(HandlerMod, [non_strict]),
-            %% mock_handler_init(HandlerMod),
             HandlerMod
         end,
         fun(_, HandlerMod) ->
@@ -98,7 +97,7 @@ connect_success(StationID, HandlerMod) ->
         HandlerMod,
         connect,
         fun(Versions, {state, Sid, foo}) when Sid =:= StationID ->
-            {ok, hd(Versions), {state, Sid, bar}}
+            {accept, hd(Versions), {state, Sid, bar}}
         end
     ),
     [
@@ -106,11 +105,12 @@ connect_success(StationID, HandlerMod) ->
             StationID,
             HandlerMod,
             foo,
-            {"can connect succesfully if Handler:init/2 returns {ok, Version, _NewState}", fun() ->
-                {ok, '2.0.1'} = ocpp_handler:connect(StationID, ['2.0.1']),
-                ?assert(meck:called(HandlerMod, connect, [['2.0.1'], {state, StationID, foo}])),
-                ?assert(meck:validate(HandlerMod))
-            end}
+            {"can connect succesfully if Handler:init/2 returns {accept, Version, _NewState}",
+                fun() ->
+                    {accept, '2.0.1'} = ocpp_handler:connect(StationID, ['2.0.1']),
+                    ?assert(meck:called(HandlerMod, connect, [['2.0.1'], {state, StationID, foo}])),
+                    ?assert(meck:validate(HandlerMod))
+                end}
         )
     ].
 
@@ -127,9 +127,9 @@ connect_success_again(StationID, HandlerMod) ->
         connect,
         fun
             (['2.0.1', '2.1'], {state, Sid, foo}) when Sid =:= StationID ->
-                {ok, '2.0.1', {state, Sid, bar}};
+                {accept, '2.0.1', {state, Sid, bar}};
             (['2.1'], {state, Sid, bar}) when Sid =:= StationID ->
-                {ok, '2.1', {state, Sid, biz}}
+                {accept, '2.1', {state, Sid, biz}}
         end
     ),
     ?handler_fixture(
@@ -137,8 +137,8 @@ connect_success_again(StationID, HandlerMod) ->
         HandlerMod,
         foo,
         {"repeated succesful connections are allowed", fun() ->
-            {ok, '2.0.1'} = ocpp_handler:connect(StationID, ['2.0.1', '2.1']),
-            {ok, '2.1'} = ocpp_handler:connect(StationID, ['2.1']),
+            {accept, '2.0.1'} = ocpp_handler:connect(StationID, ['2.0.1', '2.1']),
+            {accept, '2.1'} = ocpp_handler:connect(StationID, ['2.1']),
             ?assert(meck:called(HandlerMod, connect, [['2.0.1', '2.1'], {state, StationID, foo}])),
             ?assert(meck:called(HandlerMod, connect, [['2.1'], {state, StationID, bar}])),
             ?assert(meck:validate(HandlerMod))
@@ -158,9 +158,9 @@ connect_success_after_failure(StationID, HandlerMod) ->
         connect,
         fun
             (['2.0.1', '2.1'], {state, Sid, bar}) when Sid =:= StationID ->
-                {ok, '2.0.1', {state, Sid, biz}};
+                {accept, '2.0.1', {state, Sid, biz}};
             (['2.1'], {state, Sid, foo} = State) when Sid =:= StationID ->
-                {error, not_supported, {state, Sid, bar}}
+                {reject, {state, Sid, bar}}
         end
     ),
     ?handler_fixture(
@@ -168,8 +168,8 @@ connect_success_after_failure(StationID, HandlerMod) ->
         HandlerMod,
         foo,
         {"can connect succesfully after failed attempt", fun() ->
-            {error, not_supported} = ocpp_handler:connect(StationID, ['2.1']),
-            {ok, '2.0.1'} = ocpp_handler:connect(StationID, ['2.0.1', '2.1']),
+            reject = ocpp_handler:connect(StationID, ['2.1']),
+            {accept, '2.0.1'} = ocpp_handler:connect(StationID, ['2.0.1', '2.1']),
             ?assert(meck:called(HandlerMod, connect, [['2.0.1', '2.1'], {state, StationID, bar}])),
             ?assert(meck:called(HandlerMod, connect, [['2.1'], {state, StationID, foo}])),
             ?assert(meck:validate(HandlerMod))
