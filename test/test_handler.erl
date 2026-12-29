@@ -136,11 +136,11 @@ connect_success_again(StationID, HandlerMod) ->
         StationID,
         HandlerMod,
         foo,
-        {"repeated succesful connections are allowed", fun() ->
+        {"connection attempt after accepted connection is rejected", fun() ->
             {accepted, '2.0.1'} = ocpp_handler:connect(StationID, ['2.0.1', '2.1']),
-            {accepted, '2.1'} = ocpp_handler:connect(StationID, ['2.1']),
+            ?assertEqual({error, already_connected}, ocpp_handler:connect(StationID, ['2.1'])),
             ?assert(meck:called(HandlerMod, connect, [['2.0.1', '2.1'], {state, StationID, foo}])),
-            ?assert(meck:called(HandlerMod, connect, [['2.1'], {state, StationID, bar}])),
+            ?assertNot(meck:called(HandlerMod, connect, [['2.1'], {state, StationID, bar}])),
             ?assert(meck:validate(HandlerMod))
         end}
     ).

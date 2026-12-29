@@ -55,7 +55,12 @@ Return values are:
     MessageID :: binary(), Action :: binary(), Payload :: ocpp_message:message()
 ) -> handle_rpccall_ret().
 
--record(state, {station_id :: binary(), mod :: module(), state :: term()}).
+-record(state, {
+    station_id :: binary(),
+    mod :: module(),
+    connection_monitor :: reference() | undefined,
+    state :: term()
+}).
 
 -spec start_link(StationID :: binary(), HandlerModule :: module(), HandlerInitArg :: term()) ->
     gen_server:start_ret().
@@ -84,7 +89,7 @@ to the disconnected state.
 when
     Version :: ocpp:version().
 connect(StationID, Versions) ->
-    gen_server:call(?registry(StationID), {connect, Versions}).
+    gen_server:call(?registry(StationID), {connect, self(), Versions}).
 
 -doc """
 Pass an RPCCALL message to the handler.
@@ -110,10 +115,15 @@ init({StationID, HandlerModule, InitArg}) ->
             {error, Reason}
     end.
 
+handle_call({connect, _, _}, _From, State = #state{connection_monitor = MonRef}) when
+    MonRef =/= undefined
+->
+    {reply, {error, already_connected}, State};
 handle_call({connect, StationPid, Versions}, _From, St = #state{mod = Mod, state = State}) ->
     case Mod:connect(Versions, State) of
         {accepted, Version, NewState} ->
-            {reply, {accepted, Version}, St#state{state = NewState}};
+            Ref = monitor(process, StationPid),
+            {reply, {accepted, Version}, St#state{state = NewState, connection_monitor = Ref}};
         {rejected, NewState} ->
             {reply, rejected, St#state{state = NewState}};
         {error, Reason, NewState} ->
