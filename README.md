@@ -1,80 +1,78 @@
 # OCPP
 
 An OTP application for communication with electric vehicle charging
-stations using the Open Charge Point Protocol.
+stations using the Open Charge Point Protocol. The application is
+intended as a framework for building a charging station management
+system (CSMS).
 
-Version 1.0 of the application is a complete rewrite of the version
-0.1 prototype. Lessons learned from the first version have been taken
-where appropriate and many improvements are added. The most notable
-changes are listed below.
+This is nominally the version 1.0 follow on to the
+[original prototype](https://github.com/wfvining/ocpp) I buit several
+years ago. There are some substantial improvement over the prototype.
+Most obviously, the elimination of the message parsing dependency,
+`jerk` (a cute idea that didn't pan out).
+
+## Architecture
+
+The application does not manage any communication directly. Instead,
+it assumes a process handling a websocket connection handles all
+network communication. This process interacts with the `ocpp`
+application by passing raw RPC binaries via `ocpp_station:rpc/2` and
+receiving Erlang messages with the form `{ocpp, _}` that provide
+RPC messages to be sent along with other relevant information.
+
+### CSMS View
+
+Stations must be known to the application before before a charging
+station connects. To accomplish this a CSMS must add the station to
+the application via an API function in `ocpp` (not implemented yet).
+To add a station a station ID, an `ocpp_handler` implementation,
+and an `init` argument for the handler implementation are required.
+The handler is the specific code that is used by the generic station
+handler to process messages and events coming from the station.
+
+### Station
+
+Each station is modeled as separate supervision tree composed of
+five peocesses.
+
+1. Devide Model. A cache of the station device model received via
+   reports and `GetVariables` requests.
+2. Report Manager. A server responsible for receiving and collecting
+   report parts, updating the device model, and issuing notifications
+   when reporting is complete.
+3. Transaction Supervisor. A supervisor for processes that manage
+   ongoing transaction.
+4. OCPP Handler. A server that uses an implementation of the
+   `ocpp_handler` behavior to process OCPP messages.
+5. OCPP Station. The protocol state machine. Responsible for managing
+   the connection state and interacting with the external websocket
+   connection handler.
 
 ## Changes from Version 0.1
 
-### Enable Dialyzer to Check Message Construction
+### Data-driven Message Parsing and Validation
 
-A major frustration with the prototype version was that message
-construction was validated strictly at runtime. This lead to
-inscrutable error messages from the `jerk` application and irritating
-debugging loops while trying to figure out what parameter you passed
-incorrectly. In version 1.0 we provide messages construction functions
-for each message type along with type definitions for the messages
-themselves and the maps used to construct the messages. Using these
-constructors it is possible for Dialyzer to check the maps provided
-for the correct types and required keys prior to run time. Of course,
-run time checking is still required for value constraints; however,
-error messages from bad values have been improved.
-
-The message construction modules are generated automatically from the
-JSON schema files using `gen_messages.erl`. This can be built as an
-escript using `rebar3 escriptize`. The output modules should not be
-edited except to format them with `rebar3 fmt`. Changes must be made
-to the generator and the generator re-run.
+A data set of message specs exists in the application's `priv` directory.
+This contains the descriptions the message fields---types, constraints,
+required fields, etc.---along with a set of "overrides" that set defaults
+and ranges for message parameters defined by the OCPP standard, but not
+in the accompanying JSON schemas.
 
 ### Support Multiple OCPP Versions
 
-In addition to message modules for each OCPP version there are several
-architectural and runtime changes. To support multiple versions the
-`ocpp_handler` callback module must support a call operation to tell
-the station state machine what version to use when a new connection is
-established. Besides this, changes to support multiple versions should
-be mostly transparent to the user with the exception of message
-construction using the `ocpp_message_1_6`, `ocpp_message_2_0_1`, or
-`ocpp_message_2_1` modules.
-
-### Additional Handlers
-
-The station state machine is split into multiple state machines. The
-principal machine, `ocpp_station`, is used to enforce state-based
-constraints on which messages may be sent or received. Managing the
-state of individual EVSE, transactions, or report requests is
-delegated to separate state machines and event handlers. This division
-provides an opportunity for users to install additional handlers for
-transaction, reporting, or monitoring events.
-
-Users may also install additional message handlers to enable
-separation of business logic, logging, and diagnostics functionality
-in a CSMS.
+Still only partially implemented; however, the new architecture is more
+amenable to different protocol versions.
 
 ### Device Model
 
-The device model can now be seeded directly when the station is added
+The device model can be seeded directly when the station is added
 to the application. While the details are not fully fleshed out, this
 will make it easier to migrate the station to a different node or to
 recover after a failure.
 
-### Restarting `ocpp_station`
+### OCPP 2.0.1 `BootNotification` Semantics
 
-One of the issues with version 0.1 is that it depended on the station
-sending a `BootNotificationRequest` when it connected after the
-`ocpp_station` state machine was started (or restarted). This is not
-actually the behavior required by the standard. In fact we cannot even
-trigger a boot notification manually in this case because that too is
-forbidden except in the pending state. The only option for forcing a
-`BootNotificaionRequest` is to reset the station, forcing it to
-reboot. That is not acceptable. By providing some extra state when it
-starts we can inform a re-started `ocpp_station` state machine that
-the station has already been accepted and it should not expect a
-`BootNotificaitonRequest`. This is still being worked out in detail
-and will likely include a fallback that forces a reset of the station
-if the `ocpp_station` process cannot successfully recover from the
-persistent state.
+Boot notification semantics were incorrect in the prototype. They
+assumed that a boot notification would always follow a
+disconnect/reconnect cycle; however, boot notifications are only
+sent when a station power cycles. This is now correctly implemented.
