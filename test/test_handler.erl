@@ -35,6 +35,16 @@ start_handler_server() ->
     {setup,
         fun() ->
             meck:new(HandlerMod, [non_strict]),
+            %% Add a default expectation for HandlerMod:init/2.
+            %% This can be replaced, as needed, in individual
+            %% tests
+            ok = meck:expect(
+                HandlerMod,
+                init,
+                fun(Sid, _) when Sid =:= StationID ->
+                    {ok, undefined}
+                end
+            ),
             HandlerMod
         end,
         fun meck:unload/1, fun(_) ->
@@ -57,6 +67,7 @@ start_handler_server() ->
 connect() ->
     [
         {generator, fun connect_failure/0},
+        {generator, fun disconnect/0},
         {generator, fun connect_success/0}
     ].
 
@@ -175,6 +186,168 @@ connect_success_after_failure(StationID, HandlerMod) ->
             ?assert(meck:validate(HandlerMod))
         end}
     ).
+
+disconnect() ->
+    {foreachx,
+        fun(DisconnectType) ->
+            HandlerMod = list_to_atom(
+                "disconnect_" ++ atom_to_list(DisconnectType) ++ "_handler"
+            ),
+            StationID = list_to_binary(
+                "disconnect_" ++ atom_to_list(DisconnectType)
+            ),
+            ok = meck:new(HandlerMod, [no_link, non_strict]),
+            meck:expect(HandlerMod, init, fun(_, _) -> {ok, undefined} end),
+            meck:expect(HandlerMod, connect, fun
+                (['2.1' | Versions], State) -> {rejected, State};
+                (Versions, State) -> {accepted, hd(Versions), State}
+            end),
+            meck:expect(HandlerMod, disconnect, fun(State) -> {ok, State} end),
+            {ok, HandlerPid} = ocpp_handler:start_link(StationID, HandlerMod, undefined),
+            {StationID, HandlerMod, HandlerPid}
+        end,
+        fun(_, {_StationID, HandlerMod, HandlerPid}) ->
+            gen_server:stop(HandlerPid),
+            meck:unload(HandlerMod)
+        end,
+        [
+            {DisconnectType, fun reconnect_success/2}
+         || DisconnectType <- [disconnect_api, handler_exit_normal, handler_exit_abnormal]
+        ] ++
+            [
+                {old_connection_dies, fun old_connection_dies/2},
+                {not_connected_disconnect, fun not_connected_disconnect/2}
+            ]}.
+
+not_connected_disconnect(_, {StationID, HandlerMod, _}) ->
+    F = fun() ->
+        {accepted, '2.0.1'} = ocpp_handler:connect(StationID, ['2.0.1']),
+        receive
+            disconnect_api ->
+                ocpp_handler:disconnect(StationID),
+                receive
+                    exit_normal -> ok
+                end;
+            handler_exit_normal ->
+                ok
+        end
+    end,
+    {
+        "Disconnect from process other than the connected process is ignored.",
+        fun() ->
+            ConnPid = spawn(F),
+            timer:sleep(10),
+            ok = ocpp_handler:disconnect(StationID),
+            ?assertEqual(0, meck:num_calls(HandlerMod, disconnect, ['_'])),
+            ?assertEqual({error, already_connected}, ocpp_handler:connect(StationID, ['2.0.1'])),
+            ConnPid ! handler_exit_normal
+        end
+    }.
+
+old_connection_dies(_, {StationID, HandlerMod, _}) ->
+    F = fun() ->
+        {accepted, '2.0.1'} = ocpp_handler:connect(StationID, ['2.0.1']),
+        receive
+            disconnect_api ->
+                ocpp_handler:disconnect(StationID),
+                receive
+                    exit_normal -> ok
+                end;
+            handler_exit_normal ->
+                ok
+        end
+    end,
+    {inorder, [
+        {setup, fun() -> meck:reset(HandlerMod) end,
+            {
+                "When previous connection process dies the handler is not invoked before new connection",
+                fun() ->
+                    ConnPid1 = spawn_link(F),
+                    ConnPid1 ! disconnect_api,
+                    timer:sleep(10),
+                    unlink(ConnPid1),
+                    exit(ConnPid1, killed),
+                    timer:sleep(20),
+                    ?assertEqual(1, meck:num_calls(HandlerMod, disconnect, ['_']))
+                end
+            }},
+        {setup, fun() -> meck:reset(HandlerMod) end,
+            {"When previous connection process dies the handler is not invoked with new connection",
+                fun() ->
+                    ConnPid = spawn_link(F),
+                    ConnPid ! disconnect_api,
+                    timer:sleep(10),
+                    ConnPid1 = spawn_link(F),
+                    timer:sleep(10),
+                    unlink(ConnPid),
+                    exit(ConnPid, killed),
+                    timer:sleep(20),
+                    ?assertEqual(1, meck:num_calls(HandlerMod, disconnect, ['_'])),
+                    ?assertEqual(
+                        {error, already_connected}, ocpp_handler:connect(StationID, ['2.0.1'])
+                    ),
+                    unlink(ConnPid1),
+                    ConnPid1 ! handler_exit_normal,
+                    timer:sleep(20),
+                    ?assertEqual({accepted, '2.0.1'}, ocpp_handler:connect(StationID, ['2.0.1']))
+                end}}
+    ]}.
+
+reconnect_success(DisconnectType, {StationID, HandlerMod, _}) ->
+    F = fun() ->
+        {accepted, '2.0.1'} = ocpp_handler:connect(StationID, ['2.0.1']),
+        receive
+            disconnect_api ->
+                ocpp_handler:disconnect(StationID),
+                receive
+                    exit_normal -> ok
+                end;
+            handler_exit_normal ->
+                ok;
+            handler_exit_abnormal ->
+                exit(abnormal)
+        end
+    end,
+    {
+        "It is possible to connect again after connected client disconnects [" ++
+            atom_to_list(DisconnectType) ++ "]",
+        fun() ->
+            ConnPid = spawn(F),
+            timer:sleep(10),
+            ?assertEqual(
+                {error, already_connected}, ocpp_handler:connect(StationID, ['2.0.1'])
+            ),
+            if
+                DisconnectType == disconnect_api ->
+                    link(ConnPid);
+                true ->
+                    ok
+            end,
+            ?assert(is_process_alive(ConnPid)),
+            ConnPid ! DisconnectType,
+            timer:sleep(10),
+            if
+                DisconnectType /= disconnect_api ->
+                    ?assertNot(is_process_alive(ConnPid));
+                true ->
+                    ?assert(is_process_alive(ConnPid))
+            end,
+            ?assertEqual(rejected, ocpp_handler:connect(StationID, ['2.1'])),
+            ?assertEqual({accepted, '2.0.1'}, ocpp_handler:connect(StationID, ['2.0.1'])),
+            ?assertEqual(
+                {error, already_connected}, ocpp_handler:connect(StationID, ['2.1'])
+            ),
+            ?assert(meck:called(HandlerMod, disconnect, '_')),
+            ?assert(meck:validate(HandlerMod)),
+            case is_process_alive(ConnPid) of
+                true when DisconnectType =:= disconnect_api ->
+                    unlink(ConnPid),
+                    ConnPid ! exit_normal;
+                false ->
+                    ok
+            end
+        end
+    }.
 
 connect_failure() ->
     %% unsupported version

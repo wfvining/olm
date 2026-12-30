@@ -16,7 +16,16 @@ Gerneric code for an ocpp message/event handler.
     | {error, Details :: #{atom() | binary() | integer() => json:encode_value()}}.
 
 %% Callbacks for `gen_server`
--export([init/1, handle_call/3, handle_cast/2, connect/2, start_link/3, rpccall/3]).
+-export([
+    init/1,
+    handle_call/3,
+    handle_cast/2,
+    connect/2,
+    start_link/3,
+    rpccall/3,
+    handle_info/2,
+    disconnect/1
+]).
 
 -callback init(StationID :: binary(), InitArg :: term()) -> {ok, term()} | {error, term()}.
 -callback connect(Versions :: [ocpp:version()], State :: term()) ->
@@ -24,6 +33,13 @@ Gerneric code for an ocpp message/event handler.
 when
     NewState :: term(),
     Reason :: term().
+
+-doc """
+Notification that the connected client has disconnected.
+""".
+-callback disconnect(State) -> NewState when
+    State :: term(),
+    NewState :: term().
 
 -doc """
 Callback responsible for processing the message.
@@ -58,6 +74,7 @@ Return values are:
 -record(state, {
     station_id :: binary(),
     mod :: module(),
+    connection_pid :: pid() | undefined,
     connection_monitor :: reference() | undefined,
     state :: term()
 }).
@@ -92,6 +109,13 @@ connect(StationID, Versions) ->
     gen_server:call(?registry(StationID), {connect, self(), Versions}).
 
 -doc """
+Notify handler that the client has disconnected.
+""".
+-spec disconnect(StationID :: binary()) -> ok.
+disconnect(StationID) ->
+    gen_server:cast(?registry(StationID), {disconnect, self()}).
+
+-doc """
 Pass an RPCCALL message to the handler.
 
 Normally the message is handled asynchronously, but a number of return
@@ -123,12 +147,35 @@ handle_call({connect, StationPid, Versions}, _From, St = #state{mod = Mod, state
     case Mod:connect(Versions, State) of
         {accepted, Version, NewState} ->
             Ref = monitor(process, StationPid),
-            {reply, {accepted, Version}, St#state{state = NewState, connection_monitor = Ref}};
+            {reply, {accepted, Version}, St#state{
+                state = NewState, connection_pid = StationPid, connection_monitor = Ref
+            }};
         {rejected, NewState} ->
             {reply, rejected, St#state{state = NewState}};
         {error, Reason, NewState} ->
             {reply, {error, Reason}, St#state{state = NewState}}
     end.
 
+handle_cast({disconnect, Pid}, State = #state{connection_pid = Pid, connection_monitor = Ref}) ->
+    NewState = do_disconnect(Ref, State),
+    {noreply, NewState};
+handle_cast({disconnect, _}, State) ->
+    %% not the connected process; message dropped.
+    {noreply, State};
 handle_cast(Request, State) ->
     erlang:error(not_implemented).
+
+handle_info(
+    {'DOWN', ConnRef, process, ConnPid, _Reason},
+    State = #state{connection_monitor = ConnRef, mod = Mod}
+) ->
+    {noreply, do_disconnect(ConnRef, State)}.
+
+do_disconnect(Ref, St = #state{state = State, mod = Mod}) ->
+    demonitor(Ref),
+    case Mod:disconnect(State) of
+        {ok, NewState} ->
+            St#state{
+                state = NewState, connection_pid = undefined, connection_monitor = undefined
+            }
+    end.
